@@ -22,6 +22,10 @@ const ChunkSchema = new Schema(
       type: Number,
       required: true,
     },
+    pageNumber: {
+      type: Number,
+      required: true,
+    },
   },
   { timestamps: true }
 )

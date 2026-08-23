@@ -11,6 +11,9 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 })
 
+const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
+const ALLOWED_TYPES = ['application/pdf']
+
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions)
 
@@ -18,34 +21,70 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const formData = await req.formData()
+  let formData: FormData
+  try {
+    formData = await req.formData()
+  } catch {
+    return NextResponse.json({ error: 'Invalid form data' }, { status: 400 })
+  }
+
   const file = formData.get('file') as File
 
   if (!file) {
     return NextResponse.json({ error: 'No file provided' }, { status: 400 })
   }
 
-  const bytes = await file.arrayBuffer()
+  // File type validation — PDF only
+  if (!ALLOWED_TYPES.includes(file.type)) {
+    return NextResponse.json(
+      { error: 'Invalid file type. Only PDF files are accepted.' },
+      { status: 400 }
+    )
+  }
+
+  // File size validation
+  if (file.size > MAX_FILE_SIZE) {
+    return NextResponse.json(
+      { error: 'File is too large. Maximum allowed size is 10MB.' },
+      { status: 400 }
+    )
+  }
+
+  let bytes: ArrayBuffer
+  try {
+    bytes = await file.arrayBuffer()
+  } catch {
+    return NextResponse.json({ error: 'Failed to read file' }, { status: 400 })
+  }
+
   const buffer = Buffer.from(bytes)
 
-  const uploadResult: any = await new Promise((resolve, reject) => {
-    cloudinary.uploader
-      .upload_stream(
-        { 
-        resource_type: 'raw', 
-        folder: 'documind',
-    },
-        (error, result) => {
-          if (error) reject(error)
-          else resolve(result)
-        }
-      )
-      .end(buffer)
-  })
+  let uploadResult: any
+  try {
+    uploadResult = await new Promise((resolve, reject) => {
+      cloudinary.uploader
+        .upload_stream(
+          {
+            resource_type: 'raw',
+            folder: 'documind',
+          },
+          (error, result) => {
+            if (error) reject(error)
+            else resolve(result)
+          }
+        )
+        .end(buffer)
+    })
+  } catch (cloudErr: any) {
+    console.error('Cloudinary upload failed:', cloudErr)
+    return NextResponse.json(
+      { error: 'File upload service is unavailable. Please try again.' },
+      { status: 503 }
+    )
+  }
 
   try {
     await connectDB()
-    console.log('MongoDB connected, attempting to save document...')
 
     const newDocument = await DocumentModel.create({
       userId: (session.user as any).id,
@@ -55,12 +94,11 @@ export async function POST(req: NextRequest) {
       status: 'uploaded',
     })
 
-    console.log('Document saved successfully:', newDocument._id)
     return NextResponse.json({ document: newDocument })
-  } catch (dbError) {
+  } catch (dbError: any) {
     console.error('MongoDB save failed:', dbError)
     return NextResponse.json(
-      { error: 'Database save failed', details: String(dbError) },
+      { error: 'Failed to save document record. Please try again.' },
       { status: 500 }
     )
   }

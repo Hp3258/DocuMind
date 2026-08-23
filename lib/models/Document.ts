@@ -31,6 +31,15 @@ const DocumentSchema = new Schema(
       type: String,
       default: '',
     },
+    // Denormalized for fast access on document cards
+    pageCount: {
+      type: Number,
+      default: 0,
+    },
+    chunkCount: {
+      type: Number,
+      default: 0,
+    },
   },
   { timestamps: true }
 )
